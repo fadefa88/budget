@@ -57,8 +57,9 @@ export function makeClient(env,fetcher=(...args)=>fetch(...args)){
     const stage=path.startsWith('/accounts/')?'lettura movimenti':path.split('?')[0];
     const jwt=await makeJwt(env.BPM_TEST_PRIVATE_KEY,env.BPM_TEST_APP_ID);
     let r;
-    try{r=await fetcher(API+path,{method,headers:{Authorization:`Bearer ${jwt}`,Accept:'application/json','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),redirect:'error'});}
-    catch{throw fail('Connessione da Cloudflare a Enable Banking non riuscita ('+stage+').',502);}
+    try{r=await fetcher(API+path,{method,headers:{Authorization:`Bearer ${jwt}`,Accept:'application/json','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),redirect:'manual'});}
+    catch(e){const kind=/redirect/i.test(e?.message||'')?'redirect':/dns|resolve/i.test(e?.message||'')?'DNS':/tls|ssl|certificate/i.test(e?.message||'')?'TLS':/timeout/i.test(e?.message||'')?'timeout':/illegal invocation/i.test(e?.message||'')?'invocazione fetch':/network|fetch failed/i.test(e?.message||'')?'rete':'errore runtime';throw fail('Connessione da Cloudflare a Enable Banking non riuscita ('+stage+'): '+kind+'.',502);}
+    if(r.status>=300&&r.status<400)throw fail('Enable Banking ha restituito un redirect HTTP '+r.status+' ('+stage+'); non seguito per sicurezza.',502);
     if(!r.ok){
       let code='';try{const data=await r.json();const c=data?.code||data?.error;if(typeof c==='string'&&/^[A-Z][A-Z_0-9]{2,79}$/.test(c))code=' / '+c;}catch{}
       throw fail('Enable Banking: HTTP '+r.status+code+' ('+stage+').',502);
