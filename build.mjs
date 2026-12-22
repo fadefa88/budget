@@ -1,6 +1,4 @@
 import { cp, mkdir, rm } from 'node:fs/promises';
-
-await rm('dist', { recursive: true, force: true });
-await mkdir('dist/assets', { recursive: true });
-await cp('index.html', 'dist/index.html');
-await cp('src', 'dist/assets', { recursive: true });
+await rm('dist',{recursive:true,force:true});
+await mkdir('dist',{recursive:true});
+for(const name of ['index.html','preview.js','style.css','_headers']) await cp(name,`dist/${name}`);

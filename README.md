@@ -1,73 +1,21 @@
-# Budget Dashboard
+# Banco BPM — prova isolata, NON unire a main
 
-Replica web della dashboard Power BI personale, con frontend JavaScript/ECharts e API server-side tramite Cloudflare Pages Functions.
-
-## Architettura
-
-`Google Sheets privato -> Cloudflare Pages Function /api/finance -> dashboard ECharts`
-
-Il repository contiene **solo codice**: i movimenti finanziari non devono essere committati su GitHub.
-
-## Pagine
-
-- Andamento Mensile
-- Cash Flow Netto
-- Media Mensile
-- Obiettivo di risparmio
-
-## Classificazione provvisoria
-
-Spese fisse: `mutuo`, `bollette`, `asilo`, `pulizie`, `assicurazione`, `spese condominiali`.
-Tutte le altre categorie non-investimento sono trattate come variabili. Modifica `src/config.js` per correggerle.
-
-Il target di risparmio provvisorio è 20%.
-
-## Build locale
-
-```bash
-npm run build
-```
-
-Senza le variabili Google configurate, `/api/finance` non restituisce dati.
+Questo branch contiene esclusivamente una pagina di test e una Pages Function. Non contiene il dashboard o le API di Google Sheets. Non configurare alcun secret in Production e non fare merge.
 
 ## Cloudflare Pages
 
-Importa il repository GitHub come progetto Pages.
+- Branch preview: `bpm-preview`
+- Build: `npm run build`, output `dist`
+- In Workers & Pages > progetto Budget > Settings > Variables and Secrets, selezionare **Preview** e aggiungere:
+  - `BPM_TEST_APP_ID`: UUID dell'app (nome del file PEM senza estensione)
+  - `BPM_TEST_PRIVATE_KEY`: secret, testo integrale del file PEM, incluse intestazioni
+  - `BPM_TEST_PASSWORD`: secret, password casuale di almeno 24 caratteri, diversa da ogni altra password
+- Ridistribuire il branch Preview dopo il salvataggio, se richiesto. Lasciare Production e main invariati.
+- Controllare che Access sia attivo anche sull'alias di preview; l'API richiede comunque la password del test.
+- La pagina usa il redirect già registrato in Enable Banking: `https://localhost/auth_redirect`. Non modificare la configurazione sul portale Enable Banking. In Safari copiare l'indirizzo finale completo dopo il consenso e incollarlo nella pagina. Non condividerlo.
 
-- Build command: `npm run build`
-- Build output directory: `dist`
-- Root directory: `/`
+La Function legge solo ASPSPs, autorizzazioni AIS, sessioni e movimenti (paginati). Nessuna API pagamento, nessuna scrittura su Sheets, nessun job programmato, nessun database, nessun log applicativo dei dati o delle credenziali. Il browser riceve i movimenti e può generare il CSV localmente. Il consenso di prova dura fino a un giorno, compatibilmente con le regole della banca; l'URL di callback deve essere usato entro un'ora. Alla fine rimuovere i tre secret di preview. La password e il callback non vengono salvati in localStorage. Non aprire URL di preview non verificati.
 
-La cartella `functions/` resta alla root ed espone automaticamente `/api/finance` come Pages Function.
+Documentazione API: https://enablebanking.com/docs/api/quick-start/ e https://enablebanking.com/docs/api/reference/
 
-### Secrets / variabili richieste
-
-Nel progetto Pages configura per Production (e Preview se vuoi):
-
-- `GOOGLE_SERVICE_ACCOUNT_EMAIL`
-- `GOOGLE_PRIVATE_KEY`
-- `GOOGLE_SHEET_ID`
-
-`GOOGLE_PRIVATE_KEY` deve contenere la private key PEM del service account; può essere incollata con newline reali oppure con `\\n`.
-
-### Google Cloud / Sheets
-
-1. Crea un progetto Google Cloud.
-2. Abilita **Google Sheets API**.
-3. Crea un **Service Account**.
-4. Crea una chiave JSON del service account.
-5. Prendi `client_email` -> `GOOGLE_SERVICE_ACCOUNT_EMAIL`.
-6. Prendi `private_key` -> `GOOGLE_PRIVATE_KEY`.
-7. Condividi il Google Sheet con il `client_email` del service account in sola lettura.
-8. Copia l'ID del foglio dall'URL -> `GOOGLE_SHEET_ID`.
-
-La Function legge:
-
-- `Conto!A:D`
-- `Entrate!A:C`
-
-Deriva anno e mese dalla data reale e ignora la colonna `anno`.
-
-## Sicurezza
-
-Non mettere mai la chiave del service account in `src/`, nel browser o nel repository. Le credenziali restano nelle Secrets/Environment variables di Cloudflare.
+Test locali: `npm test`.

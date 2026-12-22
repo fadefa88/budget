@@ -1,9 +1,1 @@
-{
-  "name": "budget-dashboard",
-  "private": true,
-  "version": "0.1.0",
-  "type": "module",
-  "scripts": {
-    "build": "node build.mjs"
-  }
-}
+{"name":"budget-bpm-preview","private":true,"type":"module","scripts":{"build":"node build.mjs","test":"node --test"}}
