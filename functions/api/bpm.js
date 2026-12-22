@@ -62,7 +62,15 @@ export async function handle(request,env,fetcher=fetch){
   try{
     if(request.method!=='POST')return reply(405,{error:'È consentito solo POST.'});
     if(request.headers.get('origin')!==new URL(request.url).origin)return reply(403,{error:'Origine non consentita.'});
-    if(typeof env.BPM_TEST_PASSWORD!=='string'||env.BPM_TEST_PASSWORD.length<24||!env.BPM_TEST_PRIVATE_KEY||!uuid.test(env.BPM_TEST_APP_ID||''))return reply(503,{error:'Preview non configurata. Servono tre variabili nei Secrets Preview di Cloudflare.'});
+    const missing=[];
+    if(typeof env.BPM_TEST_PASSWORD!=='string'||!env.BPM_TEST_PASSWORD)missing.push('BPM_TEST_PASSWORD assente in Preview');
+    else if(env.BPM_TEST_PASSWORD.length<24)missing.push('BPM_TEST_PASSWORD deve avere almeno 24 caratteri');
+    if(typeof env.BPM_TEST_PRIVATE_KEY!=='string'||!env.BPM_TEST_PRIVATE_KEY.trim())missing.push('BPM_TEST_PRIVATE_KEY assente in Preview');
+    const appId=typeof env.BPM_TEST_APP_ID==='string'?env.BPM_TEST_APP_ID.trim():'';
+    if(!appId)missing.push('BPM_TEST_APP_ID assente in Preview');
+    else if(!uuid.test(appId))missing.push('BPM_TEST_APP_ID deve essere il solo UUID, senza estensione .pem');
+    if(missing.length)return reply(503,{error:'Configurazione Preview: '+missing.join(' | ')});
+    env={...env,BPM_TEST_APP_ID:appId};
     const auth=request.headers.get('authorization')||'';
     if(!auth.startsWith('Bearer ')||!(await equivalent(auth.slice(7),env.BPM_TEST_PASSWORD)))return reply(401,{error:'Password di test non valida.'});
     const body=await request.text();if(body.length>16000)return reply(413,{error:'Richiesta troppo grande.'});
