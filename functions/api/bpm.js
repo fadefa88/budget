@@ -1,9 +1,9 @@
 const API='https://api.enablebanking.com';
-const CALLBACK='https://localhost/auth_redirect';
+const CALLBACK='https://budget-bvw.pages.dev/bpm-test';
 const enc=new TextEncoder();
 // Temporary capability: only a SHA-256 digest is committed. Never log the link.
-const TEMP_LINK_DIGEST='61a1445b6b31e44a820d03ac8be9180efb8e977c60cce7410bfb66d568728c3b';
-const TEMP_LINK_EXPIRES=1797942614220;
+const TEMP_LINK_DIGEST='4b882f04ba7f221139c1c85af7d0863d10cb14106018fc695b627fa7f5357eb4';
+const TEMP_LINK_EXPIRES=1797944214340;
 export async function checkTemporaryToken(token,digest=TEMP_LINK_DIGEST,expires=TEMP_LINK_EXPIRES,now=Date.now()){
   if(now>=expires||typeof token!=='string'||! /^[A-Za-z0-9_-]{43}$/.test(token))return false;
   const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(token))),b=>b.toString(16).padStart(2,'0')).join('');
@@ -36,7 +36,7 @@ async function equivalent(a,b){const x=new Uint8Array(await crypto.subtle.digest
 export async function makeState(secret,now=Date.now()){const raw=`${now.toString(36)}.${crypto.randomUUID()}`;return `${raw}.${await mac(secret,'bpm-test:'+raw)}`}
 export async function parseCallback(value,secret){
   let u;try{u=new URL(value)}catch{throw fail('Copia l’indirizzo completo di ritorno da Safari.')}
-  if(u.origin+u.pathname!==CALLBACK||u.username||u.password) throw fail('L’indirizzo di ritorno deve essere https://localhost/auth_redirect.');
+  if(u.origin+u.pathname!==CALLBACK||u.username||u.password) throw fail('L’indirizzo di ritorno deve essere https://budget-bvw.pages.dev/bpm-test.');
   if(u.searchParams.has('error')) throw fail('Consenso annullato o rifiutato. Avvia un nuovo collegamento.');
   const code=u.searchParams.get('code');const state=u.searchParams.get('state');
   if(!code||!state)throw fail('URL senza codice o stato. Recupera l’indirizzo completo dopo l’autorizzazione.');
@@ -59,10 +59,10 @@ export function normalize(tx,account){
   const amount=/^[+-]?\d+(?:\.\d+)?$/.test(raw)?(direction==='DBIT'?'-'+raw.replace(/^[+-]/,''):direction==='CRDT'?raw.replace(/^[+-]/,''):raw):'';
   return {account,booking_date:text(tx.booking_date),transaction_date:text(tx.transaction_date),value_date:text(tx.value_date),amount,currency:text(tx.transaction_amount?.currency),direction,status:text(tx.status),party:text(direction==='DBIT'?tx.creditor?.name:tx.debtor?.name),description:text(Array.isArray(tx.remittance_information)?tx.remittance_information.join(' | '):tx.remittance_information),bank_code:text(tx.bank_transaction_code?.code),bank_code_description:text(tx.bank_transaction_code?.description),mcc:text(tx.merchant_category_code),reference:text(tx.entry_reference)};
 }
-export async function collect(api,uid,from,to,budget,account){
+export async function collect(api,uid,budget,account){
   if(!uuid.test(uid))throw fail('Identificativo conto non valido.',502);
   const result=[];const seen=new Set();let next;
-  do{if(--budget.pages<0)throw fail('Troppe pagine per questo test. Riprova con meno giorni.',502);const q=new URLSearchParams({date_from:from,date_to:to});if(next)q.set('continuation_key',next);const page=await api('GET',`/accounts/${uid.toLowerCase()}/transactions?${q}`);if(!Array.isArray(page.transactions))throw fail('Risposta transazioni inattesa.',502);result.push(...page.transactions.map(t=>normalize(t,account)));next=page.continuation_key;if(next){if(typeof next!=='string'||seen.has(next))throw fail('Paginazione inattesa. Nessuna esportazione parziale.',502);seen.add(next)}}while(next);
+  do{if(--budget.pages<0)throw fail('Troppe pagine per questo test. Riprova con meno giorni.',502);const q=new URLSearchParams({strategy:'longest'});if(next)q.set('continuation_key',next);const page=await api('GET',`/accounts/${uid.toLowerCase()}/transactions?${q}`);if(!Array.isArray(page.transactions))throw fail('Risposta transazioni inattesa.',502);result.push(...page.transactions.map(t=>normalize(t,account)));next=page.continuation_key;if(next){if(typeof next!=='string'||seen.has(next))throw fail('Paginazione inattesa. Nessuna esportazione parziale.',502);seen.add(next)}}while(next);
   return result;
 }
 function bankName(x){return x?.name?.toLowerCase()==='banco bpm'&&x.country==='IT'}
@@ -71,7 +71,9 @@ export async function handle(request,env,fetcher=fetch,checkToken=checkTemporary
     if(request.method!=='POST')return reply(405,{error:'È consentito solo POST.'});
     if(request.headers.get('origin')!==new URL(request.url).origin)return reply(403,{error:'Origine non consentita.'});
     const auth=request.headers.get('authorization')||'';
-    if(!auth.startsWith('Bearer ')||!(await checkToken(auth.slice(7))))return reply(401,{error:'Link di test non valido o scaduto.'});
+    const cookie=(request.headers.get('cookie')||'').split(';').map(s=>s.trim()).find(s=>s.startsWith('__Host-bpm-test='));
+    const token=auth.startsWith('Bearer ')?auth.slice(7):cookie?.slice('__Host-bpm-test='.length);
+    if(!(await checkToken(token)))return reply(401,{error:'Link di test non valido o scaduto. Riapri il link della chat.'});
     const missing=[];
     if(typeof env.BPM_TEST_PASSWORD!=='string'||!env.BPM_TEST_PASSWORD)missing.push('BPM_TEST_PASSWORD assente in Production');
     else if(env.BPM_TEST_PASSWORD.length<24)missing.push('BPM_TEST_PASSWORD deve avere almeno 24 caratteri');
@@ -90,19 +92,23 @@ export async function handle(request,env,fetcher=fetch,checkToken=checkTemporary
       const sec=Math.min(86400,bank.maximum_consent_validity)-60;
       const a=await api('POST','/auth',{access:{valid_until:new Date(Date.now()+sec*1000).toISOString()},aspsp:{name:bank.name,country:'IT'},state:await makeState(env.BPM_TEST_PASSWORD),redirect_url:CALLBACK,psu_type:'personal'});
       const u=new URL(a.url);if(u.protocol!=='https:'||!(u.hostname==='enablebanking.com'||u.hostname.endsWith('.enablebanking.com'))||u.username||u.password)throw fail('Indirizzo di autorizzazione inatteso.',502);
-      return reply(200,{url:u.href});
+      const response=reply(200,{url:u.href});
+      response.headers.set('Set-Cookie','__Host-bpm-test='+token+'; Path=/; Max-Age='+Math.max(1,Math.floor((TEMP_LINK_EXPIRES-Date.now())/1000))+'; Secure; HttpOnly; SameSite=Lax');
+      return response;
     }
     if(input.action==='export'){
-      if(!Number.isInteger(input.days)||input.days<1||input.days>90)throw fail('Seleziona un intervallo da 1 a 90 giorni.');
       const code=await parseCallback(input.callback,env.BPM_TEST_PASSWORD);
       const session=await api('POST','/sessions',{code});
       if(!bankName(session.aspsp))throw fail('Sessione non Banco BPM.',502);
       if(!Array.isArray(session.accounts)||!session.accounts.length)throw fail('Nessun conto autorizzato restituito.');
-      const to=new Date().toISOString().slice(0,10),from=new Date(Date.now()-(input.days-1)*86400000).toISOString().slice(0,10);
       const budget={pages:40};let rows=[];
-      for(const [i,a] of session.accounts.entries())rows=rows.concat(await collect(api,typeof a==='string'?a:a.uid,from,to,budget,i+1));
+      for(const [i,a] of session.accounts.entries())rows=rows.concat(await collect(api,typeof a==='string'?a:a.uid,budget,i+1));
       rows.sort((a,b)=>(b.booking_date||b.transaction_date).localeCompare(a.booking_date||a.transaction_date));
-      return reply(200,{from,to,accounts:session.accounts.length,rows});
+      const totalCount=rows.length;
+      rows=rows.slice(0,500);
+      const response=reply(200,{totalCount,accounts:session.accounts.length,rows});
+      response.headers.set('Set-Cookie','__Host-bpm-test=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax');
+      return response;
     }
     return reply(400,{error:'Azione non riconosciuta.'});
   }catch(e){return reply(e?.safe?e.status:502,{error:e?.safe?e.message:'Errore durante il test. Controlla chiave, connessione o stato del consenso.'})}
