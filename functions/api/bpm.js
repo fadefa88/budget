@@ -1,6 +1,14 @@
 const API='https://api.enablebanking.com';
 const CALLBACK='https://localhost/auth_redirect';
 const enc=new TextEncoder();
+// Temporary capability: only a SHA-256 digest is committed. Never log the link.
+const TEMP_LINK_DIGEST='61a1445b6b31e44a820d03ac8be9180efb8e977c60cce7410bfb66d568728c3b';
+const TEMP_LINK_EXPIRES=1797942614220;
+export async function checkTemporaryToken(token,digest=TEMP_LINK_DIGEST,expires=TEMP_LINK_EXPIRES,now=Date.now()){
+  if(now>=expires||typeof token!=='string'||! /^[A-Za-z0-9_-]{43}$/.test(token))return false;
+  const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(token))),b=>b.toString(16).padStart(2,'0')).join('');
+  return actual===digest;
+}
 const b64url=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
 const json64=obj=>b64url(enc.encode(JSON.stringify(obj)));
 const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -58,10 +66,12 @@ export async function collect(api,uid,from,to,budget,account){
   return result;
 }
 function bankName(x){return x?.name?.toLowerCase()==='banco bpm'&&x.country==='IT'}
-export async function handle(request,env,fetcher=fetch){
+export async function handle(request,env,fetcher=fetch,checkToken=checkTemporaryToken){
   try{
     if(request.method!=='POST')return reply(405,{error:'È consentito solo POST.'});
     if(request.headers.get('origin')!==new URL(request.url).origin)return reply(403,{error:'Origine non consentita.'});
+    const auth=request.headers.get('authorization')||'';
+    if(!auth.startsWith('Bearer ')||!(await checkToken(auth.slice(7))))return reply(401,{error:'Link di test non valido o scaduto.'});
     const missing=[];
     if(typeof env.BPM_TEST_PASSWORD!=='string'||!env.BPM_TEST_PASSWORD)missing.push('BPM_TEST_PASSWORD assente in Production');
     else if(env.BPM_TEST_PASSWORD.length<24)missing.push('BPM_TEST_PASSWORD deve avere almeno 24 caratteri');
@@ -71,8 +81,6 @@ export async function handle(request,env,fetcher=fetch){
     else if(!uuid.test(appId))missing.push('BPM_TEST_APP_ID deve essere il solo UUID, senza estensione .pem');
     if(missing.length)return reply(503,{error:'Configurazione Production: '+missing.join(' | ')});
     env={...env,BPM_TEST_APP_ID:appId};
-    const auth=request.headers.get('authorization')||'';
-    if(!auth.startsWith('Bearer ')||!(await equivalent(auth.slice(7),env.BPM_TEST_PASSWORD)))return reply(401,{error:'Password di test non valida.'});
     const body=await request.text();if(body.length>16000)return reply(413,{error:'Richiesta troppo grande.'});
     let input;try{input=JSON.parse(body)}catch{throw fail('Richiesta non valida.')}
     const api=makeClient(env,fetcher);

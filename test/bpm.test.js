@@ -1,15 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateKeyPairSync,createVerify } from 'node:crypto';
-import {makeJwt,makeState,parseCallback,makeClient,normalize,handle} from '../functions/api/bpm.js';
+import { generateKeyPairSync,createVerify,createHash } from 'node:crypto';
+import {makeJwt,makeState,parseCallback,makeClient,normalize,handle as realHandle,checkTemporaryToken} from '../functions/api/bpm.js';
 const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
 const id='11111111-2222-3333-4444-555555555555';
 const env={BPM_TEST_PRIVATE_KEY:privateKey.export({format:'pem',type:'pkcs8'}),BPM_TEST_APP_ID:id,BPM_TEST_PASSWORD:'test-only-not-real-secret-1234'};
 const origin='https://preview.example.com';
-const req=(body,password=env.BPM_TEST_PASSWORD,o=origin)=>new Request(`${origin}/api/bpm`,{method:'POST',headers:{origin:o,authorization:`Bearer ${password}`,'content-type':'application/json'},body:JSON.stringify(body)});
+const fixture='A'.repeat(43), fixtureDigest=createHash('sha256').update(fixture).digest('hex');
+const handle=(request,env,fetcher)=>realHandle(request,env,fetcher,t=>checkTemporaryToken(t,fixtureDigest,Date.now()+10000));
+const req=(body,password=fixture,o=origin)=>new Request(`${origin}/api/bpm`,{method:'POST',headers:{origin:o,authorization:`Bearer ${password}`,'content-type':'application/json'},body:JSON.stringify(body)});
 const mockJson=data=>new Response(JSON.stringify(data),{status:200,headers:{'content-type':'application/json'}});
 test('firma RSA su chiavi PKCS8 e PKCS1',async()=>{for(const format of ['pkcs8','pkcs1']){const jwt=await makeJwt(privateKey.export({format:'pem',type:format}),id,1000);const [header,body,sig]=jwt.split('.');assert.equal(JSON.parse(Buffer.from(header,'base64url')).kid,id);assert.equal(JSON.parse(Buffer.from(body,'base64url')).exp,1600);assert.ok(createVerify('RSA-SHA256').update(header+'.'+body).end().verify(publicKey,Buffer.from(sig,'base64url')))}});
-test('accesso chiuso con secret assenti, origin o password errati',async()=>{const noFetch=()=>assert.fail('Nessuna chiamata alla banca deve partire');assert.equal((await handle(req({action:'authorize'}),{},noFetch)).status,503);assert.equal((await handle(req({action:'authorize'},'errata'),env,noFetch)).status,401);assert.equal((await handle(req({action:'authorize'},env.BPM_TEST_PASSWORD,'https://evil.example'),env,noFetch)).status,403)});
+test('accesso chiuso con secret assenti, origin o password errati',async()=>{const noFetch=()=>assert.fail('Nessuna chiamata alla banca deve partire');assert.equal((await handle(req({action:'authorize'}),{},noFetch)).status,503);assert.equal((await handle(req({action:'authorize'},'errata'),env,noFetch)).status,401);assert.equal((await handle(req({action:'authorize'},fixture,'https://evil.example'),env,noFetch)).status,403)});
 test('stato firmato e callback scaduto o non valido',async()=>{const state=await makeState(env.BPM_TEST_PASSWORD);const url=s=>`https://localhost/auth_redirect?code=fake-code&state=${s}`;assert.equal(await parseCallback(url(state),env.BPM_TEST_PASSWORD),'fake-code');await assert.rejects(parseCallback(url(state+'x'),env.BPM_TEST_PASSWORD));await assert.rejects(parseCallback(url(await makeState(env.BPM_TEST_PASSWORD,Date.now()-4000000)),env.BPM_TEST_PASSWORD));await assert.rejects(parseCallback(url(state).replace('localhost','evil.example'),env.BPM_TEST_PASSWORD))});
 test('importo normalizzato e data mantenuta',()=>{assert.equal(normalize({credit_debit_indicator:'DBIT',transaction_amount:{amount:'12.85'},booking_date:'2026-12-01'},1).amount,'-12.85');assert.equal(normalize({credit_debit_indicator:'CRDT',transaction_amount:{amount:'-12.85'}},1).amount,'12.85')});
 test('nessun endpoint dispositivo',async()=>{await assert.rejects(makeClient(env,()=>assert.fail('fetch vietata'))('POST','/payments',{}),/non consentita/)});
@@ -17,3 +19,5 @@ test('flusso end to end con dati fittizi, paginazione e nessuna chiamata inattes
 
 import {onRequest} from '../functions/bpm-test.js';
 test('pagina nuova isolata e CSP con nonce',async()=>{const req=new Request('https://budget.example.com/bpm-test');const r=onRequest({request:req});assert.equal(r.status,200);assert.equal(r.headers.get('cache-control'),'no-store, private, max-age=0');const html=await r.text();const n=html.match(/<script type="module" nonce="([^"]+)"/)[1];assert.ok(r.headers.get('content-security-policy').includes("'nonce-"+n+"'"));assert.ok(html.includes('Movimenti Banco BPM'));assert.ok(html.includes("fetch('/api/bpm'"));assert.ok(!html.includes('/style.css'));assert.ok(!html.includes('/preview.js'));assert.ok(!html.includes('__INLINE_ASSETS__'));assert.equal(onRequest({request:new Request(req.url,{method:'POST'})}).status,405);});
+
+test('link temporaneo chiuso per default, token errato e scadenza',async()=>{const noFetch=()=>assert.fail('Nessuna chiamata alla banca deve partire');assert.equal(await checkTemporaryToken(fixture,fixtureDigest,2000,1000),true);assert.equal(await checkTemporaryToken(fixture,fixtureDigest,1000,1000),false);assert.equal(await checkTemporaryToken('B'.repeat(43),fixtureDigest,2000,1000),false);assert.equal((await realHandle(req({action:'authorize'}),env,noFetch)).status,401);});
